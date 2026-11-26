@@ -2,6 +2,12 @@
 
 All notable changes to the CBZ Converter, newest first. The version number is also shown in the app header.
 
+## 1.1.0 - 2026-11-26
+- Joined PDFs are now split automatically into parts of a safe size (choose 100, 200, 400 or 800 MB; default 200 MB), so a folder with hundreds of chapters no longer crashes the app. Parts are named from the folder and the first and last file, e.g. "Series_Chapter 1-Chapter 10".
+- New "Choose a folder" button (Chrome or Edge on a computer): finds every CBZ inside the folder and its subfolders, and saves each PDF back into the folder its files came from, with no download step. Existing files are never overwritten (a " (2)" is added instead).
+- Archives are now opened only while they are converted, which also lowers memory use when many files are added.
+- "One big PDF" is now called "Joined PDFs".
+
 ## 1.0.4 - 2026-11-26
 - ZIP file is now unticked by default (PDF stays ticked).
 - The list of added files is collapsed by default under "Archives · N files" with a Show files / Hide files toggle, so a long list no longer pushes the options and Convert button down.

@@ -95,6 +95,10 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
 
   .panel { border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
   .panel-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .dirrow { margin: 10px 0 0; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .dirrow span { color: var(--muted); font-size: 13px; flex: 1; min-width: 200px; }
+  .sizerow { display: block; margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .sizerow select { font: inherit; margin-left: 6px; padding: 3px 6px; }
   .qdet > summary { cursor: pointer; padding: 10px 16px; font-size: 14px; color: var(--muted); border-top: 1px solid var(--line); }
   .qdet > summary:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
   .queue { list-style: none; margin: 0; padding: 0; }
@@ -166,6 +170,7 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
     <span>You can add several at once. ZIP archives work too.</span>
     <span class="pick">Choose files</span>
   </label>
+  <p class="dirrow" id="dirRow" hidden><button type="button" class="secondary" id="pickDir">Choose a folder</button><span>Finds every CBZ inside it and saves the PDFs back into the folder each one came from, with no download step.</span></p>
 
   <section class="example" id="example" aria-label="Example of a conversion">
     <div class="label">What it does <span class="tag">Example</span></div>
@@ -196,9 +201,10 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
       </fieldset>
       <fieldset id="layoutSet">
         <legend class="label">PDF layout</legend>
-        <label class="choice"><input type="radio" name="layout" value="all" checked autocomplete="off"><b>One big PDF</b><small>All selected files joined into a single PDF, in name order. Inside each file, folder 1 comes first, then folder 2, and so on.</small></label>
+        <label class="choice"><input type="radio" name="layout" value="all" checked autocomplete="off"><b>Joined PDFs</b><small>Files joined in name order, and split automatically into parts of a safe size so the app never runs out of memory. A folder of chapters becomes e.g. "Series_Chapter 1-Chapter 10".</small></label>
         <label class="choice"><input type="radio" name="layout" value="archive" autocomplete="off"><b>One PDF per file</b><small>Each CBZ becomes its own PDF.</small></label>
         <label class="choice"><input type="radio" name="layout" value="folders" autocomplete="off"><b>One PDF per folder</b><small>Separate PDFs, delivered together in a ZIP.</small></label>
+        <label class="sizerow" id="sizeSet">Max size of each joined PDF <select id="optSize"><option value="100">100 MB</option><option value="200" selected>200 MB</option><option value="400">400 MB</option><option value="800">800 MB</option></select></label>
       </fieldset>
     </div>
   </section>
@@ -268,8 +274,9 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
   function tick() { return new Promise(function (r) { setTimeout(r, 0); }); }
 
   /* ---------- reading archives ---------- */
-  async function scan(item) {
-    var zip = await JSZip.loadAsync(item.file);
+  /* Archives are opened only while they are being converted, so a large folder never sits in memory all at once. */
+  async function readArchive(file) {
+    var zip = await JSZip.loadAsync(file);
     var entries = Object.values(zip.files).filter(function (e) {
       return !e.dir && IMG_RE.test(e.name) && !JUNK_RE.test(e.name);
     });
@@ -282,22 +289,25 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
       folders.get(key).push(e);
     });
     if (!entries.length) throw new Error('empty');
-    item.entries = entries;
-    item.folders = folders;
+    return { entries: entries, folders: folders };
+  }
+  async function scan(item) {
+    var d = await readArchive(item.file);
+    item.imgCount = d.entries.length;
+    item.folderInfo = Array.from(d.folders, function (kv) { return [kv[0], kv[1].length]; });
     item.status = 'ready';
   }
 
-  async function addFiles(list) {
-    var files = Array.prototype.slice.call(list);
-    for (var i = 0; i < files.length; i++) {
-      var f = files[i];
-      var item = { id: ++seq, file: f, status: 'reading' };
+  async function addItems(descs) {
+    for (var i = 0; i < descs.length; i++) {
+      var d = descs[i], f = d.file;
+      var item = { id: ++seq, file: f, status: 'reading', dir: d.dir || null, folder: d.folder || '', label: d.label || '' };
       items.push(item);
       if (!/\.(cbz|zip)$/i.test(f.name)) {
         item.status = 'error'; item.error = 'Only .cbz and .zip files are supported.';
         continue;
       }
-      render();
+      if (i % 5 === 0) render();
       try { await scan(item); }
       catch (e) {
         item.status = 'error';
@@ -306,8 +316,36 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
           : 'Could not read this archive. It may be damaged.';
       }
     }
-    items.sort(function (x, y) { return collator.compare(x.file.name, y.file.name); });
+    items.sort(function (x, y) { return collator.compare(x.label || x.file.name, y.label || y.file.name); });
     render();
+  }
+  function addFiles(list) {
+    return addItems(Array.prototype.slice.call(list).map(function (f) { return { file: f }; }));
+  }
+
+  /* folder mode (Chrome / Edge on a computer): find the CBZs, remember the folder each one is in */
+  async function walk(dir, path, out) {
+    for await (var h of dir.values()) {
+      if (h.name.charAt(0) === '.') continue;
+      if (h.kind === 'directory') await walk(h, path.concat(h.name), out);
+      else if (/\.(cbz|zip)$/i.test(h.name)) out.push({ fh: h, dir: dir, folder: dir.name, path: path });
+    }
+  }
+  async function pickFolder() {
+    var root;
+    try { root = await window.showDirectoryPicker({ mode: 'readwrite' }); } catch (e) { return; }
+    $('status').textContent = 'Looking for CBZ files…';
+    var found = [];
+    await walk(root, [root.name], found);
+    if (!found.length) { $('status').textContent = 'No CBZ or ZIP files found in that folder.'; return; }
+    var descs = [];
+    for (var i = 0; i < found.length; i++) {
+      var f = await found[i].fh.getFile();
+      descs.push({ file: f, dir: found[i].dir, folder: found[i].folder, label: found[i].path.join('/') + '/' + f.name });
+    }
+    $('status').textContent = '';
+    items = []; results = []; renderResults();
+    await addItems(descs);
   }
 
   /* ---------- rendering ---------- */
@@ -319,6 +357,7 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
     $('optsPanel').hidden = !ready.length;
     $('actions').hidden = !ready.length;
     $('layoutSet').hidden = !$('optPdf').checked;
+    $('sizeSet').hidden = (document.querySelector('input[name=layout]:checked') || {}).value !== 'all';
     $('go').disabled = working || (!$('optZip').checked && !$('optPdf').checked);
 
     var q = $('queue');
@@ -327,10 +366,10 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
     $('qSum').textContent = $('qDet').open ? 'Hide files' : 'Show files';
     items.forEach(function (it) {
       var li = h('li');
-      var left = h('div', null, h('div', { class: 'fname', text: it.file.name }));
+      var left = h('div', null, h('div', { class: 'fname', text: it.label || it.file.name }));
       if (it.status === 'ready') {
-        var imgs = it.entries.length;
-        left.appendChild(h('div', { class: 'meta', text: fmtBytes(it.file.size) + ' · ' + plural(it.folders.size, 'folder') + ' · ' + plural(imgs, 'image') }));
+        var imgs = it.imgCount;
+        left.appendChild(h('div', { class: 'meta', text: fmtBytes(it.file.size) + ' · ' + plural(it.folderInfo.length, 'folder') + ' · ' + plural(imgs, 'image') }));
       } else if (it.status === 'reading') {
         left.appendChild(h('div', { class: 'meta', text: 'Reading…' }));
       } else {
@@ -343,8 +382,8 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
       if (it.status === 'ready') {
         var d = h('details', null, h('summary', { text: 'Folders and page counts' }));
         var ul = h('ul', { class: 'folders' });
-        it.folders.forEach(function (list, key) {
-          ul.appendChild(h('li', null, h('span', { text: key || '(top level)' }), h('span', { text: plural(list.length, 'page') })));
+        it.folderInfo.forEach(function (kv) {
+          ul.appendChild(h('li', null, h('span', { text: kv[0] || '(top level)' }), h('span', { text: plural(kv[1], 'page') })));
         });
         d.appendChild(ul); li.appendChild(d);
       }
@@ -361,6 +400,11 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
       var li = h('li');
       var dot = r.filename.lastIndexOf('.');
       var ext = r.filename.slice(dot);
+      if (r.saved) {
+        li.appendChild(h('div', null, h('div', { class: 'namerow' }, h('b', { text: r.filename })), h('div', { class: 'meta', text: r.meta })));
+        li.appendChild(h('div', { class: 'note good', text: 'Saved in ' + r.where }));
+        ul.appendChild(li); return;
+      }
       var inp = h('input', { type: 'text', class: 'rename', value: r.filename.slice(0, dot), 'aria-label': 'File name', spellcheck: 'false', autocomplete: 'off' });
       inp.addEventListener('input', function () {
         r.filename = safe(inp.value.replace(/\.(pdf|zip)$/i, '')) + ext;
@@ -410,10 +454,7 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
     return new Uint8Array(await blob.arrayBuffer());
   }
 
-  async function buildPdf(entries, title, onPage) {
-    var pdf = await PDFLib.PDFDocument.create();
-    pdf.setTitle(title);
-    pdf.setProducer('CBZ Converter');
+  async function addEntries(pdf, entries, onPage) {
     var pages = 0, skipped = 0;
     for (var i = 0; i < entries.length; i++) {
       var e = entries[i];
@@ -435,7 +476,56 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
       } catch (err) { skipped++; }
       await tick();
     }
+    return { pages: pages, skipped: skipped };
+  }
+  async function newPdf(title) {
+    var pdf = await PDFLib.PDFDocument.create();
+    pdf.setTitle(title);
+    pdf.setProducer('CBZ Converter');
+    return pdf;
+  }
+  async function buildPdf(entries, title, onPage) {
+    var pdf = await newPdf(title);
+    var r = await addEntries(pdf, entries, onPage);
+    return { bytes: await pdf.save(), pages: r.pages, skipped: r.skipped };
+  }
+  /* join several archives, opening each one only while its pages are added */
+  async function buildJoined(group, title, onPage) {
+    var pdf = await newPdf(title), pages = 0, skipped = 0;
+    for (var i = 0; i < group.length; i++) {
+      var d = await readArchive(group[i].file);
+      var r = await addEntries(pdf, d.entries, onPage);
+      pages += r.pages; skipped += r.skipped;
+      d = null;
+    }
     return { bytes: await pdf.save(), pages: pages, skipped: skipped };
+  }
+  function splitBySize(list, cap) {
+    var groups = [], cur = [], size = 0;
+    list.forEach(function (it) {
+      if (cur.length && size + it.file.size > cap) { groups.push(cur); cur = []; size = 0; }
+      cur.push(it); size += it.file.size;
+    });
+    if (cur.length) groups.push(cur);
+    return groups;
+  }
+  function baseOf(it) { return safe(it.file.name.replace(/\.(cbz|zip)$/i, '')); }
+  async function dirHas(dir, name) { try { await dir.getFileHandle(name); return true; } catch (e) { return false; } }
+  /* write a finished file next to the originals; never overwrites an existing file */
+  async function writeOut(dir, r) {
+    var dot = r.filename.lastIndexOf('.'), base = r.filename.slice(0, dot), ext = r.filename.slice(dot), name = r.filename, n = 1;
+    while (await dirHas(dir, name)) { n++; name = base + ' (' + n + ')' + ext; }
+    var fh = await dir.getFileHandle(name, { create: true });
+    var w = await fh.createWritable();
+    await w.write(r.blob); await w.close();
+    r.filename = name; r.saved = true; r.where = dir.name; r.blob = null;
+  }
+  async function emit(r, dir) {
+    if (dir) {
+      try { await writeOut(dir, r); }
+      catch (e) { r.warning = (r.warning ? r.warning + ' ' : '') + 'Could not write into the folder, so it is here to download instead.'; }
+    }
+    results.push(r); renderResults();
   }
 
   function busy(on) {
@@ -454,77 +544,105 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
     results = []; renderResults();
     busy(true);
     var status = $('status'), bar = $('bar');
-    ready.sort(function (x, y) { return collator.compare(x.file.name, y.file.name); });
+    ready.sort(function (x, y) { return collator.compare(x.label || x.file.name, y.label || y.file.name); });
     function skipNote(n) { return n ? plural(n, 'image') + ' could not be read and ' + (n === 1 ? 'was' : 'were') + ' skipped.' : ''; }
     try {
       if (wantZip) {
-        ready.forEach(function (it) {
-          var zb = safe(it.file.name.replace(/\.(cbz|zip)$/i, ''));
-          results.push({ filename: zb + '.zip', blob: it.file, meta: fmtBytes(it.file.size) + ' · same contents as the CBZ' });
-        });
+        for (var zi = 0; zi < ready.length; zi++) {
+          var zit = ready[zi];
+          await emit({ filename: baseOf(zit) + '.zip', blob: zit.file, meta: fmtBytes(zit.file.size) + ' · same contents as the CBZ' }, zit.dir);
+        }
       }
       if (wantPdf && layout === 'all') {
-        var all = [];
-        ready.forEach(function (it) { all = all.concat(it.entries); });
-        var firstName = safe(ready[0].file.name.replace(/\.(cbz|zip)$/i, ''));
-        var lastName = safe(ready[ready.length - 1].file.name.replace(/\.(cbz|zip)$/i, ''));
-        var merged = ready.length > 1 ? firstName + ' to ' + lastName : firstName;
-        var total = all.length, done = 0;
-        bar.max = total; bar.value = 0;
-        var rAll = await buildPdf(all, merged, function (e) {
-          done++; bar.value = done;
-          status.textContent = 'Page ' + done + ' of ' + total + ' · ' + e.name;
+        var cap = (+$('optSize').value || 200) * 1048576;
+        var dirGroups = [];
+        ready.forEach(function (it) {
+          var g = dirGroups.find(function (x) { return x.dir === it.dir; });
+          if (!g) { g = { dir: it.dir, folder: it.folder, items: [] }; dirGroups.push(g); }
+          g.items.push(it);
         });
-        results.push({
-          filename: slug(merged) + '.pdf',
-          blob: new Blob([rAll.bytes], { type: 'application/pdf' }),
-          meta: plural(rAll.pages, 'page') + ' from ' + plural(ready.length, 'file') + ' · ' + fmtBytes(rAll.bytes.length),
-          warning: skipNote(rAll.skipped)
-        });
+        var jobs = [];
+        dirGroups.forEach(function (g) { splitBySize(g.items, cap).forEach(function (part) { jobs.push({ g: g, part: part }); }); });
+        for (var ji = 0; ji < jobs.length; ji++) {
+          var job = jobs[ji], part = job.part, firstB = baseOf(part[0]), lastB = baseOf(part[part.length - 1]);
+          var name = job.g.dir
+            ? safe(job.g.folder) + '_' + (part.length > 1 ? firstB + '-' + lastB : firstB)
+            : slug(part.length > 1 ? firstB + ' to ' + lastB : firstB);
+          var total = part.reduce(function (a, it) { return a + it.imgCount; }, 0), done = 0;
+          var pre = jobs.length > 1 ? 'PDF ' + (ji + 1) + ' of ' + jobs.length + ' · ' : '';
+          bar.max = total; bar.value = 0;
+          var rj = await buildJoined(part, name, function (e) {
+            done++; bar.value = done;
+            status.textContent = pre + 'Page ' + done + ' of ' + total + ' · ' + e.name;
+          });
+          await emit({
+            filename: name + '.pdf',
+            blob: new Blob([rj.bytes], { type: 'application/pdf' }),
+            meta: plural(rj.pages, 'page') + ' from ' + plural(part.length, 'file') + ' · ' + fmtBytes(rj.bytes.length),
+            warning: skipNote(rj.skipped)
+          }, job.g.dir);
+          rj = null;
+        }
       } else if (wantPdf) {
         for (var n = 0; n < ready.length; n++) {
           var it = ready[n];
-          var base = safe(it.file.name.replace(/\.(cbz|zip)$/i, ''));
+          var base = baseOf(it);
           var prefix = ready.length > 1 ? 'File ' + (n + 1) + ' of ' + ready.length + ' · ' : '';
-          var total2 = it.entries.length, done2 = 0;
+          var total2 = it.imgCount, done2 = 0;
           bar.max = total2; bar.value = 0;
           var onPage = function (e) {
             done2++; bar.value = done2;
             status.textContent = prefix + 'Page ' + done2 + ' of ' + total2 + ' · ' + e.name;
           };
-          if (layout === 'archive' || it.folders.size < 2) {
-            var r = await buildPdf(it.entries, base, onPage);
-            results.push({
+          var data = await readArchive(it.file);
+          if (layout === 'archive' || data.folders.size < 2) {
+            var r = await buildPdf(data.entries, base, onPage);
+            await emit({
               filename: slug(base) + '.pdf',
               blob: new Blob([r.bytes], { type: 'application/pdf' }),
               meta: plural(r.pages, 'page') + ' · ' + fmtBytes(r.bytes.length),
               warning: skipNote(r.skipped)
-            });
+            }, it.dir);
+          } else if (it.dir) {
+            var usedD = {};
+            for (var entryD of data.folders) {
+              var nameD = safe((entryD[0] || base).split('/').join(' - '));
+              while (usedD[nameD]) nameD += '_';
+              usedD[nameD] = 1;
+              var frD = await buildPdf(entryD[1], nameD, onPage);
+              await emit({
+                filename: nameD + '.pdf',
+                blob: new Blob([frD.bytes], { type: 'application/pdf' }),
+                meta: plural(frD.pages, 'page') + ' · ' + fmtBytes(frD.bytes.length),
+                warning: skipNote(frD.skipped)
+              }, it.dir);
+            }
           } else {
             var z = new JSZip(), used = {}, pageCount = 0, skippedAll = 0;
-            for (var entry of it.folders) {
+            for (var entry of data.folders) {
               var key = entry[0], list = entry[1];
-              var name = safe((key || base).split('/').join(' - '));
-              while (used[name]) name += '_';
-              used[name] = 1;
-              var fr = await buildPdf(list, name, onPage);
-              z.file(name + '.pdf', fr.bytes);
+              var name2 = safe((key || base).split('/').join(' - '));
+              while (used[name2]) name2 += '_';
+              used[name2] = 1;
+              var fr = await buildPdf(list, name2, onPage);
+              z.file(name2 + '.pdf', fr.bytes);
               pageCount += fr.pages; skippedAll += fr.skipped;
             }
             status.textContent = prefix + 'Packing PDFs…';
             var zz = await z.generateAsync({ type: 'blob', compression: 'STORE' });
-            results.push({
+            await emit({
               filename: slug(base) + '-pdfs.zip',
               blob: zz,
-              meta: plural(it.folders.size, 'PDF') + ' · ' + plural(pageCount, 'page') + ' · ' + fmtBytes(zz.size),
+              meta: plural(data.folders.size, 'PDF') + ' · ' + plural(pageCount, 'page') + ' · ' + fmtBytes(zz.size),
               warning: skipNote(skippedAll)
-            });
+            }, null);
           }
+          data = null;
         }
       }
       status.textContent = 'Done. ' + plural(results.length, 'file') + ' ready to save.';
     } catch (e) {
-      status.textContent = 'Something went wrong while converting. Try fewer files at once.';
+      status.textContent = 'Something went wrong while converting. Try a smaller max size for the joined PDFs.';
     } finally {
       busy(false);
       renderResults();
@@ -551,6 +669,8 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
     items = []; results = []; $('status').textContent = ''; render(); renderResults();
   });
   $('go').addEventListener('click', convert);
+  if (window.showDirectoryPicker && window.isSecureContext) { $('dirRow').hidden = false; $('pickDir').addEventListener('click', function () { if (!working) pickFolder(); }); }
+  document.querySelectorAll('input[name=layout]').forEach(function (r) { r.addEventListener('change', render); });
   $('qDet').addEventListener('toggle', function () { $('qSum').textContent = $('qDet').open ? 'Hide files' : 'Show files'; });
   ['optZip', 'optPdf'].forEach(function (id) { $(id).addEventListener('change', render); });
 
@@ -559,7 +679,7 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
 
 </script>
 <script>
-var APP_VERSION = '1.0.4';
+var APP_VERSION = '1.1.0';
 document.getElementById('ver').textContent = 'v' + APP_VERSION;
 document.getElementById('ver2').textContent = APP_VERSION;
 if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) navigator.serviceWorker.register('sw.js').catch(function () {});
