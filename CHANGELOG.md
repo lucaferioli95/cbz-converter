@@ -2,6 +2,10 @@
 
 All notable changes to the CBZ Converter, newest first. The version number is also shown in the app header.
 
+## 1.0.4 - 2026-11-26
+- ZIP file is now unticked by default (PDF stays ticked).
+- The list of added files is collapsed by default under "Archives · N files" with a Show files / Hide files toggle, so a long list no longer pushes the options and Convert button down.
+
 ## 1.0.3 - 2026-10-30
 - Once the app is installed, the install button turns into "Uninstall app" and shows how to remove it (browsers do not let a web app remove itself, so it shows the steps).
 

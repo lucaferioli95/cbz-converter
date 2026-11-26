@@ -95,6 +95,8 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
 
   .panel { border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
   .panel-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .qdet > summary { cursor: pointer; padding: 10px 16px; font-size: 14px; color: var(--muted); border-top: 1px solid var(--line); }
+  .qdet > summary:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
   .queue { list-style: none; margin: 0; padding: 0; }
   .queue li { padding: 12px 16px; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: start; }
   .queue li:last-child { border-bottom: 0; }
@@ -178,17 +180,18 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
 
   <section class="panel" id="queuePanel" hidden>
     <div class="panel-head">
-      <span class="label">Archives</span>
+      <span class="label" id="qCount">Archives</span>
       <button type="button" class="linkbtn" id="clear">Remove all</button>
     </div>
-    <ul class="queue" id="queue"></ul>
+    <details class="qdet" id="qDet"><summary id="qSum">Show files</summary>
+    <ul class="queue" id="queue"></ul></details>
   </section>
 
   <section class="panel" id="optsPanel" hidden>
     <div class="opts">
       <fieldset>
         <legend class="label">Create</legend>
-        <label class="choice"><input type="checkbox" id="optZip" checked><b>ZIP file</b><small>Same contents, saved with a .zip extension.</small></label>
+        <label class="choice"><input type="checkbox" id="optZip"><b>ZIP file</b><small>Same contents, saved with a .zip extension.</small></label>
         <label class="choice"><input type="checkbox" id="optPdf" checked><b>PDF</b><small>Every image becomes one page, sized to the image.</small></label>
       </fieldset>
       <fieldset id="layoutSet">
@@ -320,6 +323,8 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
 
     var q = $('queue');
     q.textContent = '';
+    $('qCount').textContent = 'Archives · ' + plural(items.length, 'file');
+    $('qSum').textContent = $('qDet').open ? 'Hide files' : 'Show files';
     items.forEach(function (it) {
       var li = h('li');
       var left = h('div', null, h('div', { class: 'fname', text: it.file.name }));
@@ -546,6 +551,7 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
     items = []; results = []; $('status').textContent = ''; render(); renderResults();
   });
   $('go').addEventListener('click', convert);
+  $('qDet').addEventListener('toggle', function () { $('qSum').textContent = $('qDet').open ? 'Hide files' : 'Show files'; });
   ['optZip', 'optPdf'].forEach(function (id) { $(id).addEventListener('change', render); });
 
   render();
@@ -553,7 +559,7 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
 
 </script>
 <script>
-var APP_VERSION = '1.0.3';
+var APP_VERSION = '1.0.4';
 document.getElementById('ver').textContent = 'v' + APP_VERSION;
 document.getElementById('ver2').textContent = APP_VERSION;
 if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) navigator.serviceWorker.register('sw.js').catch(function () {});
