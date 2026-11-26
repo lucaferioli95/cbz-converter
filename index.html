@@ -510,6 +510,19 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
     return groups;
   }
   function baseOf(it) { return safe(it.file.name.replace(/\.(cbz|zip)$/i, '')); }
+  /* drop the release-group hash some downloads add ("Capitolo 24_f1ed51") */
+  function unhash(b) { return b.replace(/[_\s.-]+(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{6,8}$/i, '').trim() || b; }
+  function chapNum(b) {
+    var m = unhash(b).match(/(\d+(?:\.\d+)?)(?!.*\d)/);
+    return m ? m[1].replace(/^0+(?=\d)/, '') : '';
+  }
+  function partName(folder, part) {
+    var f = unhash(baseOf(part[0])), l = unhash(baseOf(part[part.length - 1]));
+    var nf = chapNum(f), nl = chapNum(l);
+    var a = nf || f, b = nl || l;
+    if (folder) return safe(folder) + '_' + (part.length > 1 && a !== b ? a + '-' + b : a);
+    return slug(part.length > 1 ? f + ' to ' + l : f);
+  }
   async function dirHas(dir, name) { try { await dir.getFileHandle(name); return true; } catch (e) { return false; } }
   /* write a finished file next to the originals; never overwrites an existing file */
   async function writeOut(dir, r) {
@@ -564,10 +577,8 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
         var jobs = [];
         dirGroups.forEach(function (g) { splitBySize(g.items, cap).forEach(function (part) { jobs.push({ g: g, part: part }); }); });
         for (var ji = 0; ji < jobs.length; ji++) {
-          var job = jobs[ji], part = job.part, firstB = baseOf(part[0]), lastB = baseOf(part[part.length - 1]);
-          var name = job.g.dir
-            ? safe(job.g.folder) + '_' + (part.length > 1 ? firstB + '-' + lastB : firstB)
-            : slug(part.length > 1 ? firstB + ' to ' + lastB : firstB);
+          var job = jobs[ji], part = job.part;
+          var name = partName(job.g.dir ? job.g.folder : '', part);
           var total = part.reduce(function (a, it) { return a + it.imgCount; }, 0), done = 0;
           var pre = jobs.length > 1 ? 'PDF ' + (ji + 1) + ' of ' + jobs.length + ' · ' : '';
           bar.max = total; bar.value = 0;
@@ -586,7 +597,7 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
       } else if (wantPdf) {
         for (var n = 0; n < ready.length; n++) {
           var it = ready[n];
-          var base = baseOf(it);
+          var base = unhash(baseOf(it));
           var prefix = ready.length > 1 ? 'File ' + (n + 1) + ' of ' + ready.length + ' · ' : '';
           var total2 = it.imgCount, done2 = 0;
           bar.max = total2; bar.value = 0;
@@ -679,7 +690,7 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
 
 </script>
 <script>
-var APP_VERSION = '1.1.0';
+var APP_VERSION = '1.1.1';
 document.getElementById('ver').textContent = 'v' + APP_VERSION;
 document.getElementById('ver2').textContent = APP_VERSION;
 if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) navigator.serviceWorker.register('sw.js').catch(function () {});

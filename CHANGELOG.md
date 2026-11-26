@@ -2,6 +2,9 @@
 
 All notable changes to the CBZ Converter, newest first. The version number is also shown in the app header.
 
+## 1.1.1 - 2026-11-26
+- Shorter PDF names: the release hash is removed and, when file names contain chapter numbers, a joined PDF is named like "Chainsaw Man_24-46" instead of "Chainsaw Man_Capitolo 24_f1ed51-Capitolo 46_7da180". Names without numbers keep their text (minus the hash).
+
 ## 1.1.0 - 2026-11-26
 - Joined PDFs are now split automatically into parts of a safe size (choose 100, 200, 400 or 800 MB; default 200 MB), so a folder with hundreds of chapters no longer crashes the app. Parts are named from the folder and the first and last file, e.g. "Series_Chapter 1-Chapter 10".
 - New "Choose a folder" button (Chrome or Edge on a computer): finds every CBZ inside the folder and its subfolders, and saves each PDF back into the folder its files came from, with no download step. Existing files are never overwritten (a " (2)" is added instead).
